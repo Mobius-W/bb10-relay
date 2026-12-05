@@ -1,0 +1,62 @@
+name: yandex
+on:
+  workflow_dispatch:
+    inputs:
+      pub:
+        description: 'Yandex Disk public share URL'
+        required: true
+        default: 'https://disk.yandex.ru/d/tjbW9eZevM1rew'
+      path:
+        description: 'path inside the share'
+        required: true
+        default: '/sbx_n5max_x2_2gb_aosp_9_21.zip'
+      expect_sha256:
+        description: 'expected sha256 (from Yandex public metadata)'
+        required: true
+        default: '18a6c02b779c2a87a2a6f699303480ba800e7e019c571972b9f22aa2c6057bd5'
+      tag:
+        description: 'release tag to publish'
+        required: true
+        default: 'yandex-sbx-aosp-9-21'
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      PUB: ${{ inputs.pub }}
+      PATH_IN: ${{ inputs.path }}
+      EXPECT: ${{ inputs.expect_sha256 }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Resolve href
+        run: |
+          curl -sS -G 'https://cloud-api.yandex.net/v1/disk/public/resources/download' \
+            --data-urlencode "public_key=${PUB}" --data-urlencode "path=${PATH_IN}" -o resp.json
+          cat resp.json
+          jq -e .href resp.json >/dev/null || { echo 'NO HREF'; exit 1; }
+          jq -r .href resp.json > href.txt
+          echo "host=$(sed -E 's#https://([^/]+)/.*#\1#' href.txt)"
+      - name: Probe downloader reachability
+        run: |
+          curl -sSI -m 30 "$(cat href.txt)" | head -6 || echo '(probe failed)'
+      - name: Download
+        run: |
+          out=$(basename "$PATH_IN")
+          curl -sSL --retry 3 --retry-delay 5 --max-time 3000 -o "$out" "$(cat href.txt)"
+          stat -c '%s %n' "$out"
+      - name: Verify sha256
+        run: |
+          out=$(basename "$PATH_IN")
+          echo "${EXPECT}  ${out}" | sha256sum -c -
+          sha256sum "$out" | tee SHA256.txt
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          out=$(basename "$PATH_IN")
+          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$TAG" "$out" SHA256.txt \
+            --title "yandex relay: $out" \
+            --notes "sha256 $(cut -d' ' -f1 SHA256.txt) | source ${PUB}${PATH_IN}"
