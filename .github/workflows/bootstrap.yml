@@ -1,0 +1,61 @@
+name: bootstrap
+run-name: bootstrap relay
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      URL: https://apt.procurs.us/bootstraps/1800/bootstrap-ssh-iphoneos-arm64.tar.zst
+      OUT: bootstrap-ssh-iphoneos-arm64.tar.zst
+      EXPECT_SIZE: "21889605"
+    steps:
+      - name: Tooling
+        run: |
+          sudo apt-get -qq update >/dev/null 2>&1 || true
+          sudo apt-get -qq install -y zstd >/dev/null 2>&1 || echo "apt zstd unavailable"
+          echo "zstd: $(command -v zstd || echo MISSING)"
+          mkdir -p out
+
+      - name: Download with retries
+        run: |
+          code=$(curl -sSL --retry 5 --retry-delay 3 --retry-all-errors --max-time 600 \
+            "$URL" -o "out/$OUT" -w '%{http_code}' 2>/dev/null || echo ERR)
+          sz=$(stat -c%s "out/$OUT" 2>/dev/null || echo 0)
+          magic=$(head -c4 "out/$OUT" 2>/dev/null | od -An -tx1 | tr -d ' \n')
+          echo "http=$code bytes=$sz magic=$magic"
+          echo "download_size=$sz" >> "$GITHUB_ENV"
+
+      - name: Verify integrity
+        run: |
+          {
+            echo "=== VERIFY $OUT ==="
+            echo "size=$(stat -c%s "out/$OUT" 2>/dev/null || echo 0) expect=$EXPECT_SIZE"
+            echo "magic=$(head -c4 "out/$OUT" | od -An -tx1 | tr -d ' \n') (expect 28b52ffd)"
+            echo "sha256=$(sha256sum "out/$OUT" | cut -d' ' -f1)"
+            if command -v zstd >/dev/null 2>&1; then
+              echo "zstd_test=$(zstd -t "out/$OUT" 2>&1 | tail -1)"
+              echo "tar_entries=$(zstd -dc "out/$OUT" 2>/dev/null | tar t 2>/dev/null | head -20 | tr '\n' ' ')"
+              echo "tar_count=$(zstd -dc "out/$OUT" 2>/dev/null | tar t 2>/dev/null | wc -l)"
+            else
+              echo "zstd: MISSING"
+            fi
+          } | tee out/REPORT.txt
+          cat out/REPORT.txt
+
+      - name: Publish to Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG=bootstrap-latest
+          gh release delete "$TAG" --yes --cleanup-tag -R "$GITHUB_REPOSITORY" 2>/dev/null || true
+          gh release create "$TAG" "out/$OUT" out/REPORT.txt \
+            -R "$GITHUB_REPOSITORY" \
+            --title "bootstrap ($OUT) ($(date -u '+%Y-%m-%d %H:%M UTC'))" \
+            --notes-file out/REPORT.txt
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json tagName,assets --jq '.tagName, (.assets[] | "\(.name) \(.size)")'
