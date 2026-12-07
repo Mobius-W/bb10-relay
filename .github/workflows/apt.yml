@@ -18,6 +18,8 @@ on:
         description: 'space separated binary archs'
         required: false
         default: 'arm64 armhf'
+permissions:
+  contents: write
 jobs:
   run:
     runs-on: ubuntu-latest
@@ -56,7 +58,7 @@ jobs:
           for a in $ARCHS; do
             url="${BASE}dists/${CODENAME}/main/binary-${a}/Packages.gz"
             if curl -sS -m 30 "$url" -o "pk-${a}.gz" && zcat "pk-${a}.gz" 2>/dev/null | grep -q '^Package:'; then
-              zcat "pk-${a}.gz" | awk -v a="$a" '/^Filename:/{print a" "$1}' >> list.txt
+              zcat "pk-${a}.gz" | awk -v a="$a" '/^Filename:/{print a" "$2}' >> list.txt
               zcat "pk-${a}.gz" | awk '/^Filename:/{f=$2} /^SHA256:/{print f" "$2}' >> sha.txt
               found=1
             fi
