@@ -72,6 +72,7 @@ jobs:
           fi
           cat list.txt
           n=0; fail=0
+          : > sha-report.txt
           while read -r arch path; do
             case "$path" in
               http*) url="$path" ;;
@@ -86,9 +87,9 @@ jobs:
             if grep -q "^${fn} " sha.txt; then
               exp=$(grep "^${fn} " sha.txt | cut -d' ' -f2)
               act=$(sha256sum "$fn" | cut -d' ' -f1)
-              if [ "$exp" = "$act" ]; then echo "SHA OK $fn"; else echo "SHA MISMATCH $fn exp=$exp act=$act"; fail=1; fi
+              if [ "$exp" = "$act" ]; then echo "SHA OK $fn" | tee -a sha-report.txt; else echo "SHA MISMATCH $fn exp=$exp act=$act" | tee -a sha-report.txt; fail=1; fi
             else
-              echo "no repo sha for $fn (scrape fallback, unverified)"
+              echo "no repo sha for $fn (scrape fallback, unverified)" | tee -a sha-report.txt
             fi
             n=$((n+1))
           done < list.txt
@@ -96,13 +97,10 @@ jobs:
           ls -l
           sha256sum * | tee SHA256SUMS.txt
           [ "$fail" = 0 ] || exit 1
-      - name: Publish release
-        if: ${{ inputs.mode == 'download' }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          cd out
-          gh release delete "apt-trixie" -R "$GITHUB_REPOSITORY" --yes --cleanup-tag 2>/dev/null || true
-          gh release create "apt-trixie" -R "$GITHUB_REPOSITORY" * \
-            --title "apt relay: trixie packages from apt.undo.it:7242" \
-            --notes "source ${BASE} codename ${CODENAME} archs ${ARCHS}; sha256 in SHA256SUMS.txt"
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: trixie-debs
+          path: out/
+          compression-level: 0
+          retention-days: 3
