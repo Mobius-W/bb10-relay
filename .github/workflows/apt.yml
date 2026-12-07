@@ -52,10 +52,12 @@ jobs:
         run: |
           mkdir -p out && cd out
           found=0
+          : > sha.txt
           for a in $ARCHS; do
             url="${BASE}dists/${CODENAME}/main/binary-${a}/Packages.gz"
             if curl -sS -m 30 "$url" -o "pk-${a}.gz" && zcat "pk-${a}.gz" 2>/dev/null | grep -q '^Package:'; then
               zcat "pk-${a}.gz" | awk -v a="$a" '/^Filename:/{print a" "$1}' >> list.txt
+              zcat "pk-${a}.gz" | awk '/^Filename:/{f=$2} /^SHA256:/{print f" "$2}' >> sha.txt
               found=1
             fi
           done
@@ -67,7 +69,7 @@ jobs:
             sort -u scrape.txt | sed "s#^#URL #" >> list.txt
           fi
           cat list.txt
-          n=0
+          n=0; fail=0
           while read -r arch path; do
             case "$path" in
               http*) url="$path" ;;
@@ -77,13 +79,21 @@ jobs:
             fn=$(basename "$path" | cut -d'?' -f1)
             if [ -s "$fn" ]; then echo "--- skip (already have) $fn"; continue; fi
             echo "--- downloading $url"
-            curl -sSL --retry 3 --retry-delay 5 -m 600 -o "$fn" "$url" || { echo "FAILED $url"; continue; }
+            curl -sSL --retry 3 --retry-delay 5 -m 600 -o "$fn" "$url" || { echo "FAILED $url"; fail=1; continue; }
             stat -c '%s %n' "$fn"
+            if grep -q "^${fn} " sha.txt; then
+              exp=$(grep "^${fn} " sha.txt | cut -d' ' -f2)
+              act=$(sha256sum "$fn" | cut -d' ' -f1)
+              if [ "$exp" = "$act" ]; then echo "SHA OK $fn"; else echo "SHA MISMATCH $fn exp=$exp act=$act"; fail=1; fi
+            else
+              echo "no repo sha for $fn (scrape fallback, unverified)"
+            fi
             n=$((n+1))
           done < list.txt
-          echo "downloaded=$n"
+          echo "downloaded=$n fail=$fail"
           ls -l
           sha256sum * | tee SHA256SUMS.txt
+          [ "$fail" = 0 ] || exit 1
       - name: Publish release
         if: ${{ inputs.mode == 'download' }}
         env:
